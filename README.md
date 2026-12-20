@@ -85,3 +85,25 @@ Each full run performs 200 updates × 61,440 nominal driving decisions with 3 ep
 Evaluation uses 64 fixed randomized starts (seed 10042) on the training map with deterministic actions at updates 0, 5 and every tenth update. W&B tracks clean completion, normalized signed progress from reset, collision rate and mean successful lap seconds when defined. Local evaluation.csv also records timeouts and median lap time. Training time includes training compilation and excludes evaluation and checkpoint writes. Stable D95 is the first of three consecutive evaluations with at least 95% clean completion. Unreached thresholds remain null.
 
 Run `python analyze.py "runs/phase1a_${JOB}"` for results.csv, convergence.png and efficiency.png from completed runs. Curves show individual seeds, means and one standard deviation. Lap times use only seeds with successful laps. The vertical line marks the halfway checkpoint.
+
+## Phase 1A zero-shot validation
+
+Use the original Phase 1A output directory containing weights.msgpack for all 45 snapshots. From the repo root with the Phase 1A environment active, set SOURCE to that directory. The preparation command verifies checksums and converts missing tracks from the sibling marl_race checkout. Pass --skills to override the source map directory.
+
+```bash
+SOURCE=runs/phase1a_8403846
+mkdir -p logs
+python -m jax_race.zero_shot prepare "$SOURCE" &&
+    ZERO=$(sbatch --parsable scripts/hpc/zero_shot.sbatch "$SOURCE")
+echo "$ZERO"
+```
+
+The six array tasks run practice_speed_01, practice_braking_01, practice_sweeper_03, practice_hairpin_05, chicane_04 and round4_048 in that order. Each task reuses one evaluator across the frozen flat policies with 64 paired resets, evaluation seed 10042 and a 4,000-decision limit. No training or W&B connection is required. Output goes to a fresh directory per array job.
+
+After all six tasks finish, run
+
+```bash
+python -m jax_race.zero_shot summarize "$SOURCE" --out "runs/zero_shot_${ZERO}"
+```
+
+The command verifies the complete matrix before producing results.csv (270 rows), by_track.csv (90), by_checkpoint.csv (45) and summary.csv (15). Rates and progress weight each track equally. Completion variability is the sample standard deviation across three training seeds. Successful lap times are pooled by successful episode within a track and omitted from cross-track averages. Use this selection split for development and keep the test split untouched.
