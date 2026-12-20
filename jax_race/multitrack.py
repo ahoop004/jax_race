@@ -77,7 +77,7 @@ def merge(parts):
 
 
 class TrackGroup:
-    def __init__(self, data, name, width, key, macros=6, limit=4000):
+    def __init__(self, data, name, width, key, macros=6, limit=4000, routing="base"):
         length = check_map(data, name)
         env = simulator(data, name, limit)
         if not math.isclose(env.track.length, length, rel_tol=0.002):
@@ -88,18 +88,18 @@ class TrackGroup:
         # Match the step dtype to avoid compiling every collector twice.
         state = state.replace(num_laps=state.num_laps.astype(jnp.int32))
         self.carry = (roll, obs, state)
-        self.collect = collector(env, "base", None, macros)
+        self.collect = collector(env, routing, None, macros)
         self.first = True
 
-    def rollout(self, p):
+    def rollout(self, p, epsilon=0.0):
         if self.first:
             # Upstream jax_pf has a global trace guard shared between rasters.
             chex.clear_trace_counter()
             self.first = False
-        self.carry, traj = self.collect(p, self.carry)
+        self.carry, traj = self.collect(p, self.carry, epsilon)
         return traj
 
 
-def collect_groups(groups, indices, p):
+def collect_groups(groups, indices, p, *args):
     # No device sync between groups, and no PPO update until all have collected.
-    return merge(tuple(groups[i].rollout(p) for i in indices))
+    return merge(tuple(groups[i].rollout(p, *args) for i in indices))

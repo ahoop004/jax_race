@@ -139,3 +139,37 @@ python -m jax_race.phase1b summarize --root "runs/phase1b_${JOB}"
 ```
 
 The combined summary.csv reports valid decisions per second, synchronized collection (including merge) and PPO seconds, and sampled steady GPU utilization and peak memory. Missing GPU telemetry is blank. Setup and warm-up wall times include the backend compilation events reported in backend_compile_s. Do not add these overlapping measurements. Check steady_compile_s for recompilation. Cache reuse can affect startup. Each case also records config.json, updates.csv, tracks.json, gpu.csv and summary.json. The GPU samples are timestamp, GPU utilization percent, memory used in MiB and power in watts.
+
+## Emergent multi-track experiments on Wahab
+
+These jobs are independent of the Phase 1B scaling benchmark. Each starts from scratch with the same seed, backbone initialization and balanced 16-track schedule. The earlier single-track pilot still uses its original checkpoint graph.
+
+| Task | Policy | Decaying exploration | Adapter orthogonality |
+|---|---|---|---|
+| 0 | F0 flat PPO | off | off |
+| 1 | J0 joint PPO | off | off |
+| 2 | J1 joint PPO | on | off |
+| 3 | J2 joint PPO | off | on |
+| 4 | J3 joint PPO | on | on |
+
+From a clean checkout with the Wahab GPU environment and sibling marl_race repo, run
+
+```bash
+source .venv/bin/activate
+python -m jax_race.emergent prepare &&
+    bash scripts/hpc/submit_emergent.sh --smoke
+```
+
+The smoke chain runs all five policies for four updates on two training maps, then evaluates ten checkpoints on the first selection map. Check the printed root for a 10-row summary.csv. Submit the full study separately with
+
+```bash
+SEED=42 ACTIVE=4 bash scripts/hpc/submit_emergent.sh
+```
+
+ACTIVE accepts 4, 8 or 16 to keep both checkpoints on complete track cycles. Each GPU array allows three concurrent tasks. Leave the checkout on the submitted commit until jobs complete. The wrapper prints a unique root and submits training, six dependent selection tasks and CPU aggregation. A complete run writes 60 track-level rows to summary.csv. Track JSON also retains paired episode slots, outcomes, duration in ticks, switches and route counts. Use a fresh submission for another seed. Checkpoints contain model weights and metadata only.
+
+Training uses 2,048 active environments, six macros per update, K=5, 3 epochs and 48 minibatches. Checkpoint directory names 6144000 and 12288000 count nominal slots at updates 100 and 200. See decisions and track_decisions in run.json for executed counts excluding terminal padding. The schedules use executed ticks divided by the nominal budget at rollout start. Each case has config.json and training.csv. Joint diagnostics include sampled valid ticks (base then five adapters), greedy macro shares for the five adapters, raw router entropy, effective sampled route count, mean squared adapter cosine similarity and per-layer residual norms.
+
+Joint cases train both critics, backbone, five anonymous rank-4 adapters and manager together. They exclude the base bypass and routing entropy bonus. No skill labels or utilization quotas enter training. J1/J3 mix in uniform routing with a cosine decay from 0.30 to zero by 50% of the budget. PPO reuses each rollout's mixture coefficient. J2/J3 penalize squared cosine similarity of the effective weight updates within each layer. The coefficient rises linearly from zero at 5% to 0.001 at 20%. Inactive adapters remain fixed references with unchanged Adam moments.
+
+Evaluation uses the six Phase 1A selection tracks and 64 deterministic paired starts per track (reset seed 10042). Every 100 ticks with at least 20 remaining, joint policies branch from each active simulator state with shared random keys. Force the first five ticks using each adapter or the base and return to greedy routing thereafter. Discounted 5- and 20-tick returns mask terminal padding. Regret and spread compare the five eligible adapters only. Gain compares against a first-macro base intervention. Near-best means regret at most 0.0001. These averages weight sampled states equally within a track. They measure local alternatives along each policy's own trajectory. They do not enter training. Use the existing single-track eval command with --route base or --route 1 through 5 for fixed whole-lap controls.

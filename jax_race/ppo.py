@@ -6,6 +6,7 @@ import optax
 
 from .env import batched
 from .policy import K, N, ll_value, net
+from .specialization import log_probability, orthogonality, probabilities
 
 GAMMA = 0.9995
 LAM = 0.99
@@ -28,8 +29,16 @@ def gae(r, v, last, done, duration, valid):
     )[1]
 
 
-def route(p, x, state, key, table, length, routing, deterministic=False):
+def route(p, x, state, key, table, length, routing, deterministic=False, epsilon=0.0):
     logits = net(p["manager"], x)
+    if routing == "anonymous":
+        probs = probabilities(logits, epsilon)
+        z = 1 + (
+            j.argmax(probs, -1)
+            if deterministic
+            else jax.random.categorical(key, j.log(probs))
+        )
+        return z, log_probability(probs, z)
     if routing == "labels":
         z = table[
             j.floor((state.frenet_states[:, 0, 0] / length % 1) * len(table)).astype(
@@ -53,14 +62,25 @@ def route(p, x, state, key, table, length, routing, deterministic=False):
 def collector(env, routing, table, macros, deterministic=False, frozen_driver=False):
     reset, step = batched(env)
 
-    def collect(p, carry):
+    def collect(p, carry, epsilon=0.0):
         def macro(carry, _):
             key, x, state = carry
             key, choose = jax.random.split(key)
             z, old = route(
-                p, x, state, choose, table, env.track.length, routing, deterministic
+                p,
+                x,
+                state,
+                choose,
+                table,
+                env.track.length,
+                routing,
+                deterministic,
+                epsilon,
             )
             high = {"x": x, "z": z, "old": old, "v": net(p["hl"], x)[:, 0]}
+
+            if routing == "anonymous":
+                high["epsilon"] = j.full(old.shape, epsilon)
 
             def tick(carry, i):
                 key, x, s, active = carry
@@ -153,14 +173,21 @@ def objective(logp, value, b, mask):
 
 
 def updater(mode, tx, epochs, minibatches):
-    def loss(p, lo, hi):
+    anonymous = mode.routing == "anonymous"
+
+    def loss(p, lo, hi, used, weight):
         total = 0.0
         if "ll" in mode.train:
             mu = net(p["base"], lo["x"], p["bank"], lo["z"])
             logp = -0.5 * j.sum(((lo["u"] - mu) / STD) ** 2, -1)
             value = ll_value(p, lo["x"], lo["z"], lo["phase"][..., None])
             total += objective(logp, value, lo, lo["valid"])
-        if "hl" in mode.train:
+        if anonymous:
+            probs = probabilities(net(p["manager"], hi["x"]), hi["epsilon"][:, None])
+            logp = log_probability(probs, hi["z"])
+            total += objective(logp, net(p["hl"], hi["x"])[:, 0], hi, hi["valid"])
+            total += weight * orthogonality(p["bank"], used)
+        elif "hl" in mode.train:
             logits = net(p["manager"], hi["x"])
             logp = -optax.softmax_cross_entropy_with_integer_labels(logits, hi["z"])
             entropy = -j.sum(
@@ -172,18 +199,21 @@ def updater(mode, tx, epochs, minibatches):
             )
         return total
 
-    def batch(carry, data):
+    def batch(carry, data, weight):
         p, opt = carry
-        val, g = jax.value_and_grad(loss)(p, *data)
-        updates, opt = tx.update(g, opt, p)
         lo = data[0]
         used = (jax.nn.one_hot(lo["z"], N) * lo["valid"][:, None]).sum(0)[1:] > 0
+        val, g = jax.value_and_grad(loss)(p, *data, used, weight)
+        if anonymous:
+            updates, opt = tx.update(g, opt, p, used)
+        else:
+            updates, opt = tx.update(g, opt, p)
         updates["bank"] = jax.tree.map(
             lambda v: j.where(used[:, None, None], v, 0.0), updates["bank"]
         )
         return (optax.apply_updates(p, updates), opt), val
 
-    def update(p, opt, traj, key):
+    def update(p, opt, traj, key, weight=0.0):
         def shuffle(b, k):
             n = b["r"].size
             idx = jax.random.permutation(k, n).reshape(minibatches, -1)
@@ -191,7 +221,7 @@ def updater(mode, tx, epochs, minibatches):
 
         def epoch(carry, key):
             samples = tuple(shuffle(b, k) for b, k in zip(traj, jax.random.split(key)))
-            return jax.lax.scan(batch, carry, samples)
+            return jax.lax.scan(lambda c, d: batch(c, d, weight), carry, samples)
 
         (p, opt), losses = jax.lax.scan(epoch, (p, opt), jax.random.split(key, epochs))
         return p, opt, losses.mean()

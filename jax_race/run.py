@@ -60,6 +60,12 @@ def run(args, observer=None):
     if not evaluate and (args.envs * args.macros) % args.minibatches:
         raise ValueError("minibatches must divide envs * macros")
     routing = args.route or mode.routing
+    if (
+        evaluate
+        and parent.get("routing") == "anonymous"
+        and args.route in (None, "learned")
+    ):
+        routing = "anonymous"
     spec = json.loads((args.data / args.track / "meta.json").read_text())
     if not evaluate and spec["split"] != "train":
         raise ValueError("training on a held-out map is prohibited")
