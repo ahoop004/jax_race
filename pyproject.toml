@@ -8,7 +8,11 @@ dependencies = [
  "f1tenth-gym-jax", "jax-pf"
 ]
 [project.optional-dependencies]
-gpu = ["jax[cuda12]==0.7.2"]
+# The JAX override below strips extras, so request CUDA packages directly.
+gpu = [
+ "jax-cuda12-plugin[with-cuda]==0.7.2",
+ "jax-cuda12-pjrt==0.7.2",
+]
 test = ["pytest>=8"]
 [tool.uv]
 override-dependencies = ["jax==0.7.2"]
