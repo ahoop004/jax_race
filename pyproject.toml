@@ -14,6 +14,7 @@ gpu = [
  "jax-cuda12-pjrt==0.7.2",
 ]
 test = ["pytest>=8"]
+phase1a = ["wandb>=0.19,<1", "matplotlib>=3.9,<4"]
 [tool.uv]
 override-dependencies = ["jax==0.7.2"]
 [tool.uv.sources]

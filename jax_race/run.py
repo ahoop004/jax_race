@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from time import perf_counter
 
 import jax
 import jax.numpy as j
@@ -38,7 +39,7 @@ def load(path):
     ), meta
 
 
-def run(args):
+def run(args, observer=None):
     evaluate = args.mode == "eval"
     parent = None
     if args.source:
@@ -101,7 +102,12 @@ def run(args):
         if evaluate
         else args.updates
     )
+    if observer is not None:
+        if evaluate or name != "flat":
+            raise ValueError("Phase 1A requires flat training")
+        observer.start(e, p)
     for n in range(loops):
+        start = perf_counter()
         carry, traj = collect(p, carry)
         lo = traj[0]
         if not evaluate:
@@ -127,6 +133,10 @@ def run(args):
         finishes |= (np.asarray(lo["lap"]) & valid).any(0)
         crashes |= (np.asarray(lo["collision"]) & valid).any(0)
         if not evaluate:
+            if observer is not None:
+                observer.update(
+                    n + 1, p, int(steps.sum()), float(loss), perf_counter() - start
+                )
             print(n + 1, int(steps.sum()), float(loss), usage.tolist(), flush=True)
         elif not alive.any():
             break
@@ -167,6 +177,8 @@ def run(args):
         )
         if not all(np.isfinite(v).all() for v in jax.tree.leaves(p)):
             raise FloatingPointError("nonfinite parameters")
+        if observer is not None:
+            meta["nominal_decisions"] = args.updates * args.envs * args.macros * K
         save(args.out, p, meta)
     return meta
 

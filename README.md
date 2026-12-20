@@ -62,3 +62,26 @@ For a matched evaluation repeat `eval` with the same seed, map, envs and horizon
 * 70 inputs, fixed scaling, absolute arclength removed. Two tanh hidden layers of width 128. Gaussian driver with fixed latent standard deviation 0.45 and tanh applied before scaling steering rate and acceleration. PPO ratios use the latent samples, so the common transformation cancels.
 * Functional JAX models, Flax serialization, Optax updates. Two clipped PPO objectives use the same snapshot. Low-level GAE spans switches. Macro rewards and discounts use actual duration. The time limit is a finite-horizon terminal. Invalid padding is excluded from losses. Selector entropy coefficient 0.01, gamma 0.9995, lambda 0.99.
 * Add parameter-freezing or initialization variants in jax_race/policy.py. For other algorithms reuse env.batched and implement the relevant learner. Current scope excludes skrl, SAC, MAPPO, W&B, Slurm launchers and controlled V4 section replay.
+
+## Phase 1A on Wahab
+
+Train flat PPO on `jr_pilot_3C_38`. From the repo root with the converted map present, run
+
+```bash
+uv sync --python 3.12 --extra gpu --extra test --extra phase1a
+source .venv/bin/activate
+mkdir -p logs runs
+wandb login
+export WANDB_MODE=online WANDB_PROJECT=jax-race-phase1a
+JOB=$(sbatch --parsable scripts/hpc/phase1a.sbatch)
+echo "$JOB"
+squeue -j "$JOB"
+```
+
+Tasks 0–4 use seed 42, 5–9 use 43 and 10–14 use 44. Each block runs A through E in order with (envs, macros) of (256,48), (512,24), (1024,12), (2048,6) and (4096,3). The array permits three concurrent single-GPU tasks. Use `sbatch --array=0 scripts/hpc/phase1a.sbatch --smoke` for a short connectivity check. Set WANDB_MODE to offline or disabled before submission if needed. W&B uses the array directory name as its group. The shared private compilation cache lives under ~/.cache/jax_race/phase1a.
+
+Each full run performs 200 updates × 61,440 nominal driving decisions with 3 epochs × 48 minibatches per update. Masked padding is excluded from the actual decisions column. Under runs/phase1a_JOBID/A_42/ and its peers, checkpoints/{1843200,6144000,12288000} hold transferable weights and metadata at updates 30, 100 and 200. These are nominal budgets. Evaluation decisions are excluded.
+
+Evaluation uses 64 fixed randomized starts (seed 10042) on the training map with deterministic actions at updates 0, 5 and every tenth update. W&B tracks clean completion, normalized signed progress from reset, collision rate and mean successful lap seconds when defined. Local evaluation.csv also records timeouts and median lap time. Training time includes training compilation and excludes evaluation and checkpoint writes. Stable D95 is the first of three consecutive evaluations with at least 95% clean completion. Unreached thresholds remain null.
+
+Run `python analyze.py "runs/phase1a_${JOB}"` for results.csv, convergence.png and efficiency.png from completed runs. Curves show individual seeds, means and one standard deviation. Lap times use only seeds with successful laps. The vertical line marks the halfway checkpoint.
