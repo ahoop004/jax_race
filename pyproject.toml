@@ -1,0 +1,19 @@
+[project]
+name = "jax-race"
+version = "0.1.0"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+ "jax==0.7.2","flax==0.10.7","optax==0.2.5","chex==0.1.90",
+ "numpy>=2,<3","pillow>=11.2.1,<12","scipy>=1.13,<2","pyyaml>=6,<7","requests>=2.32.4,<3",
+ "f1tenth-gym-jax", "jax-pf"
+]
+[project.optional-dependencies]
+gpu = ["jax[cuda12]==0.7.2"]
+test = ["pytest>=8"]
+[tool.uv]
+override-dependencies = ["jax==0.7.2"]
+[tool.uv.sources]
+f1tenth-gym-jax = {git="https://github.com/f1tenth/f1tenth_gym_jax",rev="1b4eb3f5161756bb925987753b965b549097742f"}
+jax-pf = {git="https://github.com/hzheng40/jax_pf",rev="1b1417d7d2afbf24a9c6594195c2e872a6b4460a"}
+[tool.pytest.ini_options]
+pythonpath=["."]

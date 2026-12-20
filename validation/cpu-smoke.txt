@@ -1,0 +1,21 @@
+1 104 0.017485421150922775 [104, 0, 0, 0, 0, 0]
+flat OK
+1 104 0.0243700984865427 [52, 26, 0, 13, 0, 13]
+guided OK
+1 104 0.04617242515087128 [34, 10, 18, 18, 11, 13]
+selector OK
+1 104 0.049727629870176315 [18, 13, 20, 10, 19, 24]
+adapt OK
+1 104 0.045283108949661255 [5, 24, 13, 18, 16, 28]
+joint OK
+1 104 0.04487717151641846 [13, 13, 21, 24, 10, 23]
+emergent OK
+eval OK
+
+Python 3.12, JAX 0.7.2 CPU, Flax 0.10.7, Optax 0.2.5, Chex 0.1.90.
+Each line reports update number, valid decisions, loss, and per-route decision counts.
+The short limit forces termination within a macro. These are smoke checks only.
+The guided sample did not exercise every adapter. Test all five on longer runs.
+The GitHub connector supplied upstream runtime modules at the pinned revisions.
+The workspace Git proxy did not validate GitHub TLS for uv lock.
+Clean uv installation and CUDA execution remain unverified.
