@@ -1,0 +1,69 @@
+{
+  "source": "ahoop004/marl_race@edbbc898d8ad6fc06a2eea3839f99cf86d21e52e",
+  "train": [
+    {
+      "map_id": "practice_speed_03",
+      "geometry_sha256": "d99b0cc92974814ed3bd784703c3a957e8c2dd726aed323966c7a4539ac40cff"
+    },
+    {
+      "map_id": "high_speed_entry_02",
+      "geometry_sha256": "b312b406fb0856513a992523f352f63116c12b9f90a4f05ae239468e26808d1c"
+    },
+    {
+      "map_id": "variable_radius_01",
+      "geometry_sha256": "d999fc65db2538e00b137a2b5be08fc3a3a678bcf8a7475c0fd4a5c0dfd000a4"
+    },
+    {
+      "map_id": "high_speed_sweeper_02",
+      "geometry_sha256": "bbd1143087621b272714d04cf7a9310a321bbbf952a1b0ebd21b880abac15388"
+    },
+    {
+      "map_id": "practice_hairpin_04",
+      "geometry_sha256": "27f1c2a454b25e591303635b42bd39ecf7b654ecb440ef963f5039772cdfb1d7"
+    },
+    {
+      "map_id": "hairpin_to_hairpin_02",
+      "geometry_sha256": "054e39b3a52d7595f8342a0401e99ff380b7a0a6b16d0ba71f4765cf0e6d64c0"
+    },
+    {
+      "map_id": "chicane_01",
+      "geometry_sha256": "c4c2f6d99bf9a79d4e1a1e2244f94c28b75028525f9a8943f0d37e5da25b9330"
+    },
+    {
+      "map_id": "rapid_reversal_03",
+      "geometry_sha256": "83fd218d4558707ec8bc61f428f42e0c4e42cc7c514f21be7109a40f01b29871"
+    },
+    {
+      "map_id": "narrow_section_02",
+      "geometry_sha256": "47b9267fb53098a521c6469633eaa1084a5ac69df3b2aa9d5d63b19b80740f52"
+    },
+    {
+      "map_id": "mid_corner_constriction_02",
+      "geometry_sha256": "a7fba11e938da40d1d228e6338a5aebf146562f785f2e4138fe47bb231e69d19"
+    },
+    {
+      "map_id": "chicane_to_hairpin_01",
+      "geometry_sha256": "4f12636f6a269dabe4e621bede0a6d35ff5d6866dacefc2666d41b7e3334e103"
+    },
+    {
+      "map_id": "tightening_sequence_01",
+      "geometry_sha256": "e852af0c0281cfdc3fcd23cc941b3d67bc9b708eec43b26aa00200a5463bb112"
+    },
+    {
+      "map_id": "advanced_composite_02",
+      "geometry_sha256": "1565221c34468dc19e49805dba16805d6c4f4c017110ecae6a6b7198c5c38f28"
+    },
+    {
+      "map_id": "advanced_composite_09",
+      "geometry_sha256": "a2418dd32b7f2101bea18f0b46936effc6140230b46b2019ff4509d6adf097c6"
+    },
+    {
+      "map_id": "pilot_3C_38",
+      "geometry_sha256": "aa5db9217155971dd92ed7908123099f952ff7bf599a4286c294cfb0f0d5049a"
+    },
+    {
+      "map_id": "round4_040",
+      "geometry_sha256": "2cf9a8e3050828da90e7cfbfbbd709e9791c557ec0a43dbe5f1935d7e4db2436"
+    }
+  ]
+}

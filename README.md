@@ -107,3 +107,35 @@ python -m jax_race.zero_shot summarize "$SOURCE" --out "runs/zero_shot_${ZERO}"
 ```
 
 The command verifies the complete matrix before producing results.csv (270 rows), by_track.csv (90), by_checkpoint.csv (45) and summary.csv (15). Rates and progress weight each track equally. Completion variability is the sample standard deviation across three training seeds. Successful lap times are pooled by successful episode within a track and omitted from cross-track averages. Use this selection split for development and keep the test split untouched.
+
+## Phase 1B.1 multi-track scaling
+
+This benchmark uses the 16 training circuits in `configs/tracks_v1.json`. With the Phase 1A environment active and a sibling marl_race checkout, run from the repository root on Wahab
+
+```bash
+mkdir -p logs runs
+python -m jax_race.phase1b prepare --skills "$HOME/marl_race/maps/skills" &&
+    JOB=$(sbatch --parsable scripts/hpc/phase1b.sbatch)
+echo "$JOB"
+squeue -j "$JOB"
+```
+
+Preparation checks training split and source geometry fingerprints against the manifest, converts missing maps, and checks local metadata, raster orientation and file presence. To exercise the runner first, submit `sbatch --array=0 scripts/hpc/phase1b.sbatch --smoke` for a small two-track job.
+
+| Case | Active maps | Environments per active map |
+| --- | ---: | ---: |
+| M1 | 1 | 2048 |
+| M2 | 2 | 1024 |
+| M3 | 4 | 512 |
+| M4 | 8 | 256 |
+| M5 | 16 | 128 |
+
+Each array task uses one GPU, one flat PPO policy and one optimizer. Groups hold independent state on every track, including inactive tracks. Each shuffled cycle visits all 16 once. Active collectors run vectorized environments on the same policy snapshot and compute advantages independently. JAX dispatches the separate map collectors before a shared synchronization point. Concurrent GPU kernel execution is not guaranteed. The merged batch uses six macros of five driving ticks per environment, three epochs and 48 minibatches. No behavioral labels enter the policy.
+
+Seed 42 is fixed. After 32 warm-up updates, 96 measured updates allocate 368,640 nominal decisions per map. The benchmark discards weights. Run the following after all five tasks succeed.
+
+```bash
+python -m jax_race.phase1b summarize --root "runs/phase1b_${JOB}"
+```
+
+The combined summary.csv reports valid decisions per second, synchronized collection (including merge) and PPO seconds, and sampled steady GPU utilization and peak memory. Missing GPU telemetry is blank. Setup and warm-up wall times include the backend compilation events reported in backend_compile_s. Do not add these overlapping measurements. Check steady_compile_s for recompilation. Cache reuse can affect startup. Each case also records config.json, updates.csv, tracks.json, gpu.csv and summary.json. The GPU samples are timestamp, GPU utilization percent, memory used in MiB and power in watts.
