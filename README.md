@@ -1,6 +1,6 @@
 # jax_race
 
-A single-car, full-lap PPO and LoRA pilot for F1TENTH Gym JAX. It is independent of the TorchRL experiment tree. It tests which parameters should learn at each stage. The tiny smoke runs establish implementation behavior only.
+Single-car PPO, LoRA and behavioral section experiments for F1TENTH Gym JAX. It is independent of the TorchRL experiment tree. It tests which parameters should learn at each stage. The tiny smoke runs establish implementation behavior only.
 
 ## First run
 
@@ -61,7 +61,59 @@ For a matched evaluation repeat `eval` with the same seed, map, envs and horizon
 * Stock ST, RK4 with five 10 ms substeps, speed limits 0–8 m/s, stock collision and 64-beam LiDAR, progress+time+alive reward. The winding reference is placed inside the polygon away from the road to handle straight starts. No V4 MF6.1 or swept contacts.
 * 70 inputs, fixed scaling, absolute arclength removed. Two tanh hidden layers of width 128. Gaussian driver with fixed latent standard deviation 0.45 and tanh applied before scaling steering rate and acceleration. PPO ratios use the latent samples, so the common transformation cancels.
 * Functional JAX models, Flax serialization, Optax updates. Two clipped PPO objectives use the same snapshot. Low-level GAE spans switches. Macro rewards and discounts use actual duration. The time limit is a finite-horizon terminal. Invalid padding is excluded from losses. Selector entropy coefficient 0.01, gamma 0.9995, lambda 0.99.
-* Add parameter-freezing or initialization variants in jax_race/policy.py. For other algorithms reuse env.batched and implement the relevant learner. Current scope excludes skrl, SAC, MAPPO, W&B, Slurm launchers and controlled V4 section replay.
+* Add parameter-freezing or initialization variants in jax_race/policy.py. For other algorithms reuse env.batched and implement the relevant learner.
+
+## J1 and J2 behavioral sections
+
+Use the existing Python environment and a sibling `marl_race` checkout with the
+V4 inventory. Source maps stay in that checkout. The section cache lives under
+`data/behavior/`, separate from existing pilot maps. To test on Wahab from
+the repository root, run
+
+```bash
+mkdir -p logs
+export JAX_RACE_COMMIT=$(git rev-parse HEAD)
+sbatch scripts/hpc/sections.sbatch ../marl_race
+```
+
+The job runs focused tests on CPU and one mixed batch on a single GPU. It
+converts only `pilot_3C_38` from the training split. Logs go to
+`logs/jax-sections-<job>.{out,err}`. Look for `PASS` and
+`runs/sections_<job>/sections.json`. A centerline controller with privileged
+map access exercises the 25 labeled starts. This is a simulator check. It
+does not train or measure a learned policy. For a local CPU test, use a fresh
+output path and run
+
+```bash
+JAX_PLATFORMS=cpu python -m jax_race.section_smoke --source ../marl_race --out runs/sections_cpu
+```
+
+**J1.** To prepare additional maps, use
+`python -m jax_race.behavior_data ../marl_race --panel balanced --split train`.
+Panels are `smoke`, `balanced`, `circle`, `single`, `blend` and `all`.
+Omit the split to include train, selection and final_test. Only balanced maps
+carry V4 section labels. The inventory preserves source assignments and IDs.
+Use `sample_sections(rows, split, skill, n, seed, severity)` for repeatable
+draws with replacement. The sampler balances available severity bins,
+directions and maps before choosing a section.
+
+**J2.** Construct `SectionEnv(data, name, split)` per converted balanced map.
+Use `task.index(section_id)` for a local integer index. Scalar
+`task.reset(key, index)` returns the existing 70 inputs and a section state.
+`task.step(key, state, action)` takes normalized steering rate and acceleration
+and returns observation, state, reward and done. Both methods support
+`jax.jit` and `jax.vmap`. Keep batches on one map, mask finished rows and
+reset explicitly. Reject `RESET_FAILED` after 32 unsuccessful spawn attempts
+or an invalid index. The task records signed progress, interpolated entry,
+exit and handoff times (−1 until reached), quality and terminal reason.
+
+The task uses the pinned JAX single-track simulator, stock raster collision
+checks, a half-width centerline boundary and a reference speed capped at
+8 m/s. A rolling approach precedes the core and a neighbor-aware exit.
+The deadline is the greater of 2 seconds and three reference traversal
+times. Handoffs require acceptable speed, sideslip and heading. These
+conditions adapt V4 to JAX physics. No Torch checkpoints or PPO training
+are needed.
 
 ## Phase 1A on Wahab
 

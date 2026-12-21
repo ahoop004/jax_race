@@ -59,6 +59,17 @@ def convert(root, row, dest):
     )
     if np.linalg.norm(xy[0] - xy[-1]) < 1e-6:
         xy = xy[:-1]
+    if row.get("panel") == "circle":
+        # The original circle uses gray unknown space on both sides of the
+        # walls. Upstream treats gray as free, so keep only the road component.
+        from scipy.ndimage import label
+
+        regions, _ = label(image > 128)
+        x, y = np.floor((xy[0] - spec["origin"][:2]) / spec["resolution"]).astype(int)
+        region = regions[-1 - y, x]
+        if not region:
+            raise ValueError("circle centerline is occupied")
+        image[regions != region] = 0
     length = np.linalg.norm(np.roll(xy, -1, axis=0) - xy, axis=1).sum()
     if not np.isclose(length, row["length_m"], rtol=0.002):
         raise ValueError("section geometry mismatch")

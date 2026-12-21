@@ -35,9 +35,16 @@ def simulator(root: Path, name, limit):
             max_steps=limit,
         ),
     )
+    point, direction = _winding_point(env.track)
+    env.winding_point = jnp.asarray(point, dtype=jnp.float32)
+    env.winding_direction = jnp.float32(direction)
+    return env
+
+
+def _winding_point(track):
     # Upstream guesses winding point from initial curvature, often zero on straight starts.
     # Use an interior point of the polygon with verified unit winding.
-    xy = np.column_stack((env.track.xs, env.track.ys))
+    xy = np.column_stack((track.xs, track.ys))
     tang = xy[1:] - xy[:-1]
 
     def winding(p):
@@ -52,9 +59,20 @@ def simulator(root: Path, name, limit):
             p = xy[i] + sign * normal * 7
             w = winding(p)
             if abs(abs(w) - 1) < 1e-4 and np.min(np.linalg.norm(xy - p, axis=1)) > 3:
-                env.winding_point = jnp.asarray(p, dtype=jnp.float32)
-                env.winding_direction = jnp.float32(np.sign(w))
-                return env
+                return p, np.sign(w)
+
+    # Tight tracks may have no point 3 m away. Use the deepest occupied
+    # infield pixel, never the road or the exterior. V4 rasters are unrotated.
+    from scipy.ndimage import binary_fill_holes, distance_transform_edt
+
+    free = np.asarray(track.occ_map) > 128
+    infield = binary_fill_holes(free) & ~free
+    if infield.any() and track.oyaw == 0:
+        y, x = np.unravel_index(distance_transform_edt(infield).argmax(), free.shape)
+        p = (np.array([x, y]) + 0.5) * track.resolution + [track.ox, track.oy]
+        w = winding(p)
+        if abs(abs(w) - 1) < 1e-4:
+            return p, np.sign(w)
     raise ValueError("No safe winding point found")
 
 
