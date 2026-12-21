@@ -186,6 +186,115 @@ frozen weights and both LoRA layers before saving `bank/weights.msgpack`.
 Route 0 bypasses adaptation. Routes 1–5 use L1–L5 in order. The run ends
 at bank assembly, before selector training.
 
+## Seed 42 convergence on Wahab
+
+Use the J4 GPU environment on `behavioral-sections` and the same sibling
+V4 map checkout. This experiment creates its own run directory. The older
+`specialists.sh` command still runs the original J3/J4 experiment.
+
+```bash
+cd "$HOME/jax_race"
+mkdir -p logs
+bash scripts/hpc/convergence.sh --smoke "$HOME/marl_race" | tee logs/cv-smoke.log
+ROOT=$(sed -n 's/^Results in //p' logs/cv-smoke.log | tail -1)
+squeue -u "$USER"
+```
+
+Once the smoke jobs finish, check the output and start the full run.
+
+```bash
+cat "$ROOT/summary.csv"
+cat "$ROOT/matched.csv"
+test -s "$ROOT/report.done" &&
+    bash scripts/hpc/convergence.sh --full "$HOME/marl_race" | tee logs/cv-full.log
+ROOT=$(sed -n 's/^Results in //p' logs/cv-full.log | tail -1)
+```
+
+Every job logs inside the printed directory. The smoke run uses one training
+and one selection map. Expect seven stage summaries, two matched checkpoints
+at 1,280 and 1,440 driving decisions, eight full-lap controls and 30 section
+comparisons. A smoke result checks execution only.
+
+```bash
+sacct -X -j "$(awk '{print $2}' "$ROOT/jobs.txt" | paste -sd,)" --format=JobID,JobName%24,State,Elapsed,ExitCode
+tail -n 3 "$ROOT"/jax-cv-*.out
+```
+
+Keep the checkout at the same commit. If interrupted, wait for the recorded
+jobs to leave the queue and run `bash scripts/hpc/convergence.sh --resume "$ROOT"`.
+This skips completed stages and restores interrupted learners at the most recent
+evaluation with Adam state, map-specific simulator states and random keys.
+Work since that checkpoint is replayed. A completed study stays closed.
+
+### Section selection
+
+The training set replaces `hairpin_to_hairpin_02` in Phase 1B with
+`pilot_3A_15`, `pilot_3B_28`, `pilot_3A_07`, `pilot_3B_20` and `pilot_3B_33`.
+The six selection maps gain `pilot_3A_02`, `pilot_3B_29` and `round4_030`.
+No final-test maps are used. After capping the reference profile at 8 m/s,
+acceleration and braking require at least 0.5 m/s of change in the intended
+direction across the core. Excluded labels remain visible in the catalog.
+
+Complete-linkage clustering runs separately by split and skill. It bounds
+the length ratio at 1.10 and the RMS differences in signed curvature,
+width and speed at 0.02 per metre, 0.15 m and 0.30 m/s respectively.
+Each test applies separately to the approach (2 m for A, otherwise 4 m),
+the core resampled to 51 points, and the next 10 m. This yields 461 eligible
+training sections in 289 clusters and 206 selection sections in 148 clusters.
+
+The fixed 3,072,000-decision backbone drives eight starts on each eligible
+training section. Within a skill, geometry mass G is shared evenly across
+available severity bins, then directions, then clusters and members.
+Weakness W = 0.1 + 0.9 × [0.75 × (1 − handoff success) + 0.25 × (1 − progress)].
+The target probability is 0.5 G + 0.5 GW / sum(GW). The scheduler balances
+map exposure by observed starts and samples sections conditionally within
+each map. Compare `sampling.csv` with each `L*/exposure.csv` to check actual
+counts. Selection scores never set these probabilities.
+
+### Training and evaluation
+
+Slurm runs preparation, flat PPO, backbone probes, the five independent
+specialists (at most three GPUs in parallel), assembly, then the selector
+and controls in parallel, and finally the report. Each training job uses
+one GPU. The selector learns six options, with a deterministic frozen driver
+and a five-tick maximum duration. Terminals and rollout boundaries truncate
+options. Returns and advantages account for actual duration.
+
+| Learner | First convergence check | Maximum training decisions | Rollout |
+|---|---:|---:|---:|
+| Flat PPO including shared prefix | 12,288,000 | 24,576,000 | 128 × 480 |
+| Each specialist after the fork | 614,400 | 3,072,000 | 128 × 120 |
+| Selector after assembly | 6,144,000 | 24,576,000 | 128 × 480 |
+
+Flat PPO continues uninterrupted through the budget grid even after its
+first convergence, preserving later comparison points. Specialists and the
+selector stop on convergence or at the cap. All stages save current weights
+at every evaluation and retain a separate best checkpoint, ranked by
+success, successful reference-relative pace and progress. Full-lap checks
+use 16 fixed starts per map every 614,400 cumulative training decisions.
+The selector also records its first update and final step. Section checks
+use four fixed starts per eligible section every 61,440 training decisions.
+Means give equal weight to maps for laps and to clusters for sections.
+
+Two adjacent windows of three checks must be stable. Changes in mean
+success must be under one percentage point and changes in mean successful
+pace and paired traversal time under 1%. Within-window deviations may
+reach three percentage points or 3% respectively. The latest three checks
+must all achieve 95% success and, for full laps, at least 90% on every map.
+A plateau below target, regression, or exhausted allocation is recorded
+separately. `first_convergence` dates the confirming check.
+
+The report charges the selector for the shared prefix once, all five actual
+specialist budgets including discarded updates, and every selector-controlled
+driving tick. `matched.csv` pairs flat and selector checkpoints at identical
+training costs only. Backbone probe interactions appear separately and in
+`selector_including_probes`. Validation interactions are excluded. The
+paired time gain is positive when the selector is faster on common successes.
+Use `summary.csv` and `curves.csv` for learning histories, `controls.csv` for
+the backbone, fixed adapters, random and privileged geometry routes, and
+`transfer.csv` for the six frozen drivers on each of five section skills.
+Per-map and per-cluster breakdowns accompany those tables.
+
 ## Phase 1A on Wahab
 
 Train flat PPO on `jr_pilot_3C_38`. From the repo root with the converted map present, run

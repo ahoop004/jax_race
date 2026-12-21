@@ -29,7 +29,7 @@ def _choose(on, a, b):
     return jax.tree.map(select, a, b)
 
 
-def build_collector(task, route, envs, steps, indices=None):
+def build_collector(task, route, envs, steps, indices=None, *, probabilities=None):
     """Return start(key), collect(params, carry, remaining) for one map.
 
     Repeated eligible indices give proportional reset probabilities. Each lane
@@ -38,6 +38,7 @@ def build_collector(task, route, envs, steps, indices=None):
     """
     if route not in range(N) or envs < 1 or steps < 1:
         raise ValueError("invalid route or rollout size")
+    weights = None
     if route:
         eligible = [
             i for i, t in enumerate(task.sections) if t["skill"] == SKILLS[route - 1]
@@ -51,14 +52,19 @@ def build_collector(task, route, envs, steps, indices=None):
         ):
             raise ValueError("expected eligible indices for the selected skill")
         choices = j.asarray(ids, j.int32)
-    elif indices is not None:
+        if probabilities is not None:
+            w = np.asarray(probabilities, float)
+            if w.shape != ids.shape or not np.isfinite(w).all() or np.any(w <= 0):
+                raise ValueError("Expected positive per-section probabilities")
+            weights = j.asarray(w / w.sum(), j.float32)
+    elif indices is not None or probabilities is not None:
         raise ValueError("flat laps do not accept section indices")
 
     def reset(key):
         sample, spawn = jax.random.split(key)
         keys = jax.random.split(spawn, envs)
         if route:
-            ids = jax.random.choice(sample, choices, (envs,))
+            ids = jax.random.choice(sample, choices, (envs,), p=weights)
             return jax.vmap(task.reset)(keys, ids)
         return jax.vmap(task.reset)(keys)
 
@@ -99,6 +105,8 @@ def build_collector(task, route, envs, steps, indices=None):
                 "done": valid & done,
                 "valid": valid,
             }
+            if weights is not None:
+                row["reset_id"] = j.where(restart, ns.index, len(task.sections))
             return (key, nx, ns), row
 
         carry, batch = jax.lax.scan(tick, carry, j.arange(steps))
@@ -122,6 +130,10 @@ def build_collector(task, route, envs, steps, indices=None):
             - decisions
             + failed(state).sum(),
         }
+        if weights is not None:
+            metrics["starts"] = j.bincount(
+                batch.pop("reset_id").reshape(-1), length=len(task.sections) + 1
+            )[:-1]
         return carry, batch, metrics
 
     return start, collect
