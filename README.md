@@ -115,6 +115,77 @@ times. Handoffs require acceptable speed, sideslip and heading. These
 conditions adapt V4 to JAX physics. No Torch checkpoints or PPO training
 are needed.
 
+## J3 and J4 independent behavioral specialists
+
+From the `behavioral-sections` checkout on Wahab, use the GPU and test
+environment from J2 and the sibling V4 map checkout. Keep this checkout on
+the submitted commit until the jobs finish.
+
+```bash
+mkdir -p logs
+SEED=42 BACKBONE=P1 bash scripts/hpc/specialists.sh --smoke "$HOME/marl_race" | tee logs/j4-submit.log
+ROOT=$(sed -n 's/^Results in //p' logs/j4-submit.log | tail -1)
+cat "$ROOT/jobs.txt"
+squeue -u "$USER"
+```
+
+The launcher creates a unique output directory. A CPU job tests the code and
+prepares the maps, then one GPU trains the backbone. Five single-GPU array
+tasks train independently with up to three running at once. CPU assembly
+waits for all five. Inspect the same directory after completion.
+
+```bash
+sacct -X -j "$(awk '{print $2}' "$ROOT/jobs.txt" | paste -sd,)" --format=JobID,JobName%22,State,Elapsed,ExitCode
+grep PASS "$ROOT"/jax-j4-assemble-*.out
+cat "$ROOT/summary.csv"
+```
+
+Smoke mode trains for 256 decisions per stage on `pilot_3C_38` and uses
+eight fixed selection starts per stage on `round4_048`. Expect five rows in
+`summary.csv` and 1,536 cumulative training decisions in `bank/run.json`.
+Zero handoffs are possible during this short pipeline check. To run the full
+protocol in a fresh directory, use
+
+```bash
+SEED=42 BACKBONE=P1 bash scripts/hpc/specialists.sh --full "$HOME/marl_race"
+```
+
+**J3.** The full P1 run cycles through the 16 Phase 1B training tracks.
+`BACKBONE=P0` uses the circle for pretraining only. Each run trains a fresh
+110-input PPO actor. Both laps and sections add 20 signed curvature and 20
+width samples at 0.5 m intervals out to 10 m to the original 70 inputs.
+Old 70-input checkpoints stay on the pilot path. A lap starts at a random
+position with a rolling speed of 2 m/s. Signed progress earns reference
+traversal time. The deadline is five times the reference duration with a
+15 s minimum and an 8,000-tick cap. Training also stops stalled laps.
+
+**J4.** Each task starts from the same frozen J3 policy, trains one rank-4
+adapter and a fresh local critic, and samples only its matching sections.
+Training rotates up to four eligible maps per update and balances severity
+and direction within each map. Full updates use 128 environments × 480 ticks,
+three PPO epochs and 48 minibatches. Evaluation decisions are excluded.
+
+| Stage | Maximum decisions |
+|---|---:|
+| P1 or P0 backbone | 1,843,200 |
+| L1 acceleration (A) | 614,400 |
+| L2 braking (B) | 614,400 |
+| L3 sustained cornering (S) | 245,760 |
+| L4 tight cornering (T) | 860,160 |
+| L5 reversal (R) | 368,640 |
+
+Each full specialist compares its untreated backbone and every update on
+the same 64 starts across eligible tracks from the six-map selection split.
+Final-test maps stay untouched. Checkpoints rank by handoff success, shorter
+successful traversal time and then progress. After half the allocation,
+three successive checks with at least 95% success and less than 1% time
+improvement can stop training early. Each stage saves `training.jsonl` and
+`best/`. The summary distinguishes actual decisions from the selected
+checkpoint step. Assembly verifies the seed, protocol, parent checksum,
+frozen weights and both LoRA layers before saving `bank/weights.msgpack`.
+Route 0 bypasses adaptation. Routes 1–5 use L1–L5 in order. The run ends
+at bank assembly, before selector training.
+
 ## Phase 1A on Wahab
 
 Train flat PPO on `jr_pilot_3C_38`. From the repo root with the converted map present, run

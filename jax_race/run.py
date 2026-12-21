@@ -35,7 +35,9 @@ def load(path):
     if digest(raw) != meta["sha256"]:
         raise ValueError("checkpoint checksum mismatch")
     return jax.device_put(
-        serialization.from_bytes(initialize(jax.random.key(0)), raw)
+        serialization.from_bytes(
+            initialize(jax.random.key(0), obs_dim=meta.get("obs_dim", 70)), raw
+        )
     ), meta
 
 
@@ -44,6 +46,8 @@ def run(args, observer=None):
     parent = None
     if args.source:
         p, parent = load(args.source)
+        if parent.get("obs_dim", 70) != 70:
+            raise ValueError("Preview checkpoints require the behavioral environment")
     else:
         p = initialize(jax.random.key(args.seed))
     if evaluate and not parent:

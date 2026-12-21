@@ -71,6 +71,11 @@ class Profile:
         self.s = j.asarray(np.r_[s, lap], j.float32)
         self.lap = lap
 
+    def preview(self, distance):
+        """Raw signed curvature then full width, 0.5 to 10 m ahead."""
+        samples = jax.vmap(self.at)(distance + 0.5 * j.arange(1, 21))
+        return j.concatenate(samples[:2])
+
     def at(self, distance):
         """Interpolate kappa, width, speed, braking envelope and unwrapped reference clock."""
         s = distance % self.lap
@@ -88,51 +93,32 @@ def driver(sim):
     )
 
 
-class SectionEnv:
-    """Scalar pure reset/step methods for jit, vmap and scan. No auto-reset.
+class RollingTask:
+    """Common physics, observations and feasible rolling starts for laps and sections."""
 
-    Use index(section_id) on the host before dispatch. A failed reset is a
-    terminal RESET_FAILED row, never a valid transition for learning.
-    """
-
-    def __init__(self, data, name, split):
-        from .behavior_data import load_map
-
-        meta, sections, rows = load_map(data, name)
-        if meta["split"] != split or not sections:
-            raise ValueError(f"{name} has no behavioral sections for {split}")
+    def __init__(self, data, name, meta, rows, preview, limit):
+        self.preview = preview
         self.name = name
-        self.sections = sections
-        self.ids = tuple(t["section_id"] for t in sections)
-        self.env = simulator(data, name, 4000)
+        self.env = simulator(data, name, limit)
         self.p = self.env.params
         self.dt = self.p.timestep * self.p.timestep_ratio
         self.lap = self.env.track.length
         if not np.isclose(self.lap, meta["length_m"], rtol=0.002):
-            raise ValueError("Section and simulator lengths disagree")
+            raise ValueError("Profile and simulator lengths disagree")
         self.profile = Profile(rows, meta["length_m"], self.p.v_max)
         self.scale = meta["length_m"] / self.lap
-        self.skill = j.array([SKILLS.index(t["skill"]) + 1 for t in sections], j.int32)
-        self.start = j.array([t["start_m"] for t in sections], j.float32)
-        self.end = j.array([t["length_m"] for t in sections], j.float32)
-        self.goal = self.end + j.array(
-            [extension(t, sections, meta["length_m"]) for t in sections], j.float32
-        )
 
-    def index(self, section_id):
-        return self.ids.index(section_id)
+    def observe(self, sim):
+        obs = observe(self.env.get_obs(sim))
+        if self.preview:
+            s = sim.frenet_states[0, 0] * self.scale
+            obs = j.concatenate((obs, self.profile.preview(s)))
+        return obs
 
-    def _spawn(self, key, idx):
+    def _pose(self, start, k, width, brake, v, lateral, heading):
         from f1tenth_gym_jax.envs.utils import State
 
-        u = jax.random.uniform(key, (4,))
-        approach = (1 + u[0]) * j.where(self.skill[idx] == 1, 1.0, 2.0)
-        start = self.start[idx] - approach
-        k, width, ref, brake, _ = self.profile.at(start)
         steer = j.arctan((self.p.lf + self.p.lr) * k)
-        v = 0.75 * ref + u[1] * (j.minimum(1.10 * ref, self.p.v_max) - 0.75 * ref)
-        lateral = 0.2 * (width - self.p.width) * (2 * u[2] - 1)
-        heading = j.deg2rad(7.5) * (2 * u[3] - 1)
         track = self.env.track
         x, y, psi = track.frenet_to_cartesian_jax(start / self.scale, lateral, heading)
         frenet = j.stack(track.cartesian_to_frenet_jax(x, y, psi))[None, :]
@@ -164,14 +150,10 @@ class SectionEnv:
             & (j.abs(error) <= 0.05)
             & (j.abs(frenet[0, 2]) < j.pi / 2)
             & ~sim.collisions[0]
-            & (approach - error + self.goal[idx] <= self.profile.lap)
         )
-        return sim, error - approach, valid
+        return sim, error, valid
 
-    def reset(self, key, index):
-        idx = j.asarray(index, j.int32)
-        good_id = (idx >= 0) & (idx < len(self.ids))
-        idx = j.clip(idx, 0, len(self.ids) - 1)
+    def _rolling_start(self, key, idx=None):
         pose_key, scan_key = jax.random.split(key)
 
         def draw(attempt):
@@ -184,6 +166,62 @@ class SectionEnv:
             lambda c: (~c[3]) & (c[0] < 32), lambda c: draw(c[0]), draw(j.int32(0))
         )
         sim = self.env._scan(sim, scan_key)
+        return sim, initial, ok
+
+    def _advance(self, key, prev, action):
+        action = j.clip(action, -1.0, 1.0)
+        controls = action * j.array([self.p.sv_max, self.p.a_max])
+        _, sim, _, _, _ = self.env.step_env(key, prev, {"agent_0": controls})
+        # Upstream RK4 constrains derivatives, which allows substep overshoot.
+        cart = sim.cartesian_states
+        cart = cart.at[0, 3].set(j.clip(cart[0, 3], self.p.v_min, self.p.v_max))
+        sim = sim.replace(cartesian_states=cart)
+        return sim
+
+
+class SectionEnv(RollingTask):
+    """Scalar pure reset/step methods for jit, vmap and scan. No auto-reset.
+
+    Use index(section_id) on the host before dispatch. A failed reset is a
+    terminal RESET_FAILED row, never a valid transition for learning.
+    """
+
+    def __init__(self, data, name, split, preview=False):
+        from .behavior_data import load_map
+
+        meta, sections, rows = load_map(data, name)
+        if meta["split"] != split or not sections:
+            raise ValueError(f"{name} has no behavioral sections for {split}")
+        super().__init__(data, name, meta, rows, preview, 4000)
+        self.sections = sections
+        self.ids = tuple(t["section_id"] for t in sections)
+        self.skill = j.array([SKILLS.index(t["skill"]) + 1 for t in sections], j.int32)
+        self.start = j.array([t["start_m"] for t in sections], j.float32)
+        self.end = j.array([t["length_m"] for t in sections], j.float32)
+        self.goal = self.end + j.array(
+            [extension(t, sections, meta["length_m"]) for t in sections], j.float32
+        )
+
+    def index(self, section_id):
+        return self.ids.index(section_id)
+
+    def _spawn(self, key, idx):
+        u = jax.random.uniform(key, (4,))
+        approach = (1 + u[0]) * j.where(self.skill[idx] == 1, 1.0, 2.0)
+        start = self.start[idx] - approach
+        k, width, ref, brake, _ = self.profile.at(start)
+        v = 0.75 * ref + u[1] * (j.minimum(1.10 * ref, self.p.v_max) - 0.75 * ref)
+        lateral = 0.2 * (width - self.p.width) * (2 * u[2] - 1)
+        heading = j.deg2rad(7.5) * (2 * u[3] - 1)
+        sim, error, valid = self._pose(start, k, width, brake, v, lateral, heading)
+        valid &= approach - error + self.goal[idx] <= self.profile.lap
+        return sim, error - approach, valid
+
+    def reset(self, key, index):
+        idx = j.asarray(index, j.int32)
+        good_id = (idx >= 0) & (idx < len(self.ids))
+        idx = j.clip(idx, 0, len(self.ids) - 1)
+        sim, initial, ok = self._rolling_start(key, idx)
         reference = (
             self.profile.at(self.start[idx] + self.goal[idx])[4]
             - self.profile.at(self.start[idx] + initial)[4]
@@ -199,20 +237,15 @@ class SectionEnv:
             j.float32(-1),
             j.float32(0),
         )
-        return observe(self.env.get_obs(sim)), SectionState(
+        return self.observe(sim), SectionState(
             sim, idx, initial, reference, score, j.float32(-1), j.float32(-1)
         )
 
     def step(self, key, state, action):
         """Normalized steering rate and acceleration. Freeze finished slots with zero reward."""
         prev, i, initial, reference, old, entry_s, exit_s = state
-        action = j.clip(action, -1.0, 1.0)
-        controls = action * j.array([self.p.sv_max, self.p.a_max])
-        _, sim, _, _, _ = self.env.step_env(key, prev, {"agent_0": controls})
-        # Upstream RK4 constrains derivatives, which allows substep overshoot.
+        sim = self._advance(key, prev, action)
         cart = sim.cartesian_states
-        cart = cart.at[0, 3].set(j.clip(cart[0, 3], self.p.v_min, self.p.v_max))
-        sim = sim.replace(cartesian_states=cart)
         s, lateral, _ = sim.frenet_states[0]
         k, width, speed, brake, _ = self.profile.at(s * self.scale)
         ds = scoring.signed_delta(s, prev.frenet_states[0, 0], self.lap) * self.scale
@@ -254,7 +287,7 @@ class SectionEnv:
         )
         next_state = jax.tree.map(lambda a, b: j.where(active, a, b), next_state, state)
         return (
-            observe(self.env.get_obs(next_state.sim)),
+            self.observe(next_state.sim),
             next_state,
             j.where(active, result.reward, 0.0),
             next_state.score.reason != scoring.RUNNING,

@@ -27,7 +27,7 @@ MODES = {
 }
 
 
-def initialize(key, width=128, rank=4):
+def initialize(key, width=128, rank=4, obs_dim=70):
     keys = iter(jax.random.split(key, 20))
 
     def mlp(n, out, scale=1.0):
@@ -50,15 +50,17 @@ def initialize(key, width=128, rank=4):
         )
 
     return {
-        "base": mlp(70, 2, 0.01),
-        "bank": (factors(70), factors(width)),
-        "manager": mlp(70, N, 0.01),
-        "ll": mlp(70 + N + 1, 1),
-        "hl": mlp(70, 1),
+        "base": mlp(obs_dim, 2, 0.01),
+        "bank": (factors(obs_dim), factors(width)),
+        "manager": mlp(obs_dim, N, 0.01),
+        "ll": mlp(obs_dim + N + 1, 1),
+        "hl": mlp(obs_dim, 1),
     }
 
 
 def net(p, x, bank=None, z=None):
+    if bank is not None:
+        z = j.asarray(z, j.int32)
     for i in (1, 2):
         h = x @ p[f"w{i}"] + p[f"b{i}"]
         if bank is not None:
