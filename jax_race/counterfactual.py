@@ -73,7 +73,11 @@ def evaluate(env, episodes, seed=10042, interval=100):
             candidates.append(j.stack((r, score), axis=1))
         return np.asarray(j.stack(candidates, axis=-1))
 
-    def race(p, joint, probes=True):
+    def race(p, joint, probes=True, *, routes=None):
+        # A supplied macro schedule never advances the simulator RNG.
+        if routes is not None:
+            if joint or routes.shape != (limit // K, episodes):
+                raise ValueError("expected a non-joint route schedule")
         c = start
         steps = np.zeros(episodes, int)
         distance = np.zeros(episodes)
@@ -84,7 +88,10 @@ def evaluate(env, episodes, seed=10042, interval=100):
         previous = None
         selected, returns = [], []
         for tick in range(0, limit, K):
-            route = pick(p, c[1]) if joint else j.zeros(episodes, j.int32)
+            if routes is not None:
+                route = routes[tick // K]
+            else:
+                route = pick(p, c[1]) if joint else j.zeros(episodes, j.int32)
             if joint and probes and tick % interval == 0 and tick + 20 <= limit:
                 alive = np.asarray(c[-1])
                 selected.append(np.asarray(route)[alive])

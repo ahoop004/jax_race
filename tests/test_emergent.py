@@ -93,3 +93,45 @@ def test_probes_are_passive_and_mask_terminal_padding():
     assert actual["ticks"] == control["ticks"] and sum(actual["ticks"]) == 28
     assert actual["progress"] == control["progress"]
     assert actual["spread_5"] > 0 and actual["regret_20"] >= 0
+
+
+def test_full_lap_schedule():
+    from jax_race.phase2a import schedules
+
+    race = evaluate(Race(), 4)
+    p = initialize(jax.random.key(3))
+    plans = dict(schedules(0))
+    assert set(np.unique(plans["random"])) == set(range(1, 6))
+    np.testing.assert_array_equal(plans["random"], dict(schedules(0))["random"])
+    assert not np.array_equal(plans["random"], dict(schedules(1))["random"])
+    for i, r in enumerate(plans.values()):
+        result = race(p, False, False, routes=j.array(r[:5, :4]))
+        assert result["probes"] == 0
+        if i < 6:
+            assert result["ticks"][i] == 28 and result["switches"] == 0
+        else:
+            assert result["ticks"][0] == 0
+            assert result["switches"] == np.count_nonzero(r[0, :4] != r[1, :4])
+
+
+def test_paired_time_excludes_failures():
+    from jax_race.phase2a import compare
+
+    ref = dict(
+        case="J0",
+        budget=6144000,
+        seed=42,
+        completion=1,
+        episodes=[dict(steps=100, finish=True), dict(steps=20, finish=True)],
+    )
+    r = dict(
+        completion=0.5,
+        progress=0.7,
+        collisions=0,
+        timeouts=0.5,
+        switches=0,
+        episodes=[dict(steps=80, finish=True), dict(steps=4000, finish=False)],
+    )
+    row = compare("base", [(r, ref)])
+    assert row["paired_successes"] == 1 and row["delta_pp"] == -50
+    assert np.isclose(row["faster_pct"], 20)
